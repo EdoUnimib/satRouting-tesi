@@ -1,0 +1,3 @@
+Durata_Simulata_Minuti,Durata_Simulata_Secondi,Tempo_Reale_WallClock_s,Tempo_CPU_Effettivo_s,Utilizzo_Core_CPU_Percent,RAM_Media_Regime_MB,RAM_Picco_Peak_MB,Speedup_Factor
+10,600,44.72,42.36,94.7,167.46,222.73,13.42
+60,3600,242.42,240.42,99.2,168.63,222.58,14.85

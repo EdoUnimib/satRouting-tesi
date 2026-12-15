@@ -113,7 +113,7 @@ def start():
         for gs_id, gs in env.ground_stations.items():
             print(f"\nGround Station {gs.get_name()} (ID: {gs_id}):")
 
-            print("  → OUTGOING FLOWS:")
+            print("  -> OUTGOING FLOWS:")
             for flow, start_time, end_time in gs.outgoing_flows:
                 if start_time is None or end_time is None:
                     continue
@@ -121,7 +121,7 @@ def start():
                 end_str = end_time.utc_strftime()
                 print(f"    - Flow ID {flow.id}, rate: {flow.rate} Gbps, start: {start_str}, end: {end_str}")
 
-            print("  → INCOMING FLOWS (DELIVERED):")
+            print("  -> INCOMING FLOWS (DELIVERED):")
             for flow, start_time, end_time in gs.incoming_flows:
                 if start_time is None or end_time is None:
                     continue
@@ -129,7 +129,7 @@ def start():
                 end_str = end_time.utc_strftime()
                 print(f"    - Flow ID {flow.id}, rate: {flow.rate} Gbps, start: {start_str}, end: {end_str}")
 
-            print("  → DROPPED FLOWS:")
+            print("  -> DROPPED FLOWS:")
             for flow, start_time, end_time in gs.DEBUG_dropped_incoming_flows:
                 if start_time is None or end_time is None:
                     continue

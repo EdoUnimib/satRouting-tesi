@@ -61,6 +61,14 @@ class GroundStation:
             self.sat = sat
             self.sat.serving_gs = self
 
+             # --- AGGIUNTA FIX HANDOVER ---
+            for flow in backup_flows:
+                if constants.ROUTING_STRATEGY in constants.SOURCE_STRATEGIES:
+                    self.start_centralized_routing(flow, self.gss)
+                else:
+                    self.send_flow(flow)
+            # -----------------------------
+
     def get_name(self) -> str:
         return self.name
 
@@ -207,7 +215,7 @@ class GroundStation:
     def start_centralized_routing(self, flow: Flow, ground_stations):
         self.gss = ground_stations
         flow.source = self
-        self.outgoing_flows.append((flow, utils.get_current_time(), None))
+        #self.outgoing_flows.append((flow, utils.get_current_time(), None))
         routing_decisions = self.centralized_route(flow)
         if not routing_decisions:
             return
@@ -779,17 +787,16 @@ class GroundStation:
             filter_edge= _bandwidth_and_exclusion_filter
         )
         self._graph = env.main_graph
+        if source == destination:
+            print(f"Source and destination are the same: {utils.normalize_city_name(source.get_name())}. No route needed.")
+            closer_sats = utils.get_closer_satellites(satellites, (self.lat, self.lon), False)
+            if closer_sats:
+                return [[closer_sats[0]['name']]]
+            return []
+
         disjoint_paths = []
         
         if constants.ROUTING_STRATEGY == Strategy.BASELINE_DIJKSTRA:
-            if source == destination:
-                print(f"Source and destination are the same: {utils.normalize_city_name(source.get_name())}. No route needed.")
-                closer_sats=utils.get_closer_satellites(satellites, (self.lat, self.lon), False)
-                disjoint_paths = []
-                if closer_sats:
-                    disjoint_paths.append([closer_sats[0]['name']])
-                else:
-                    return disjoint_paths
             for src_sat in source_satellite: #if more source and destination satellites (for a more complex algorithm)
                 for dst_sat in destination_satellite:
                     if src_sat not in valid_source_sats:
@@ -849,7 +856,10 @@ class GroundStation:
                         return []
                     try:
                         k = constants.K_SHORTEST_VALUE_LB
-                        all_paths = list(nx.node_disjoint_paths(self._auxiliary_graph, src_sat, dst_sat))
+                        if src_sat == dst_sat:
+                            all_paths = [[src_sat]]
+                        else:
+                            all_paths = list(nx.node_disjoint_paths(self._auxiliary_graph, src_sat, dst_sat))
                         weighted_paths = [
                             (p, sum(self._auxiliary_graph[u][v].get('weight', 1) for u, v in zip(p, p[1:])))
                             for p in all_paths
@@ -865,11 +875,9 @@ class GroundStation:
                 print(f"Source and destination are the same: {utils.normalize_city_name(source.get_name())}. No route needed.")
                 closer_sats=utils.get_closer_satellites(satellites, (self.lat, self.lon), False)
                 disjoint_paths = []
-                #guard to avoid empty closer sats
                 if closer_sats:
                     disjoint_paths.append([closer_sats[0]['name']])
-                else:
-                    return disjoint_paths
+                return disjoint_paths
             for src_sat in source_satellite:
                 for dst_sat in destination_satellite:
                     if src_sat not in valid_source_sats:
@@ -880,7 +888,10 @@ class GroundStation:
                         return []
                     try:
                         k = constants.K_SHORTEST_VALUE_LB
-                        all_paths = list(nx.edge_disjoint_paths(self._auxiliary_graph, src_sat, dst_sat))
+                        if src_sat == dst_sat:
+                            all_paths = [[src_sat]]
+                        else:
+                            all_paths = list(nx.edge_disjoint_paths(self._auxiliary_graph, src_sat, dst_sat))
                         weighted_paths = [
                             (p, sum(self._auxiliary_graph[u][v].get('weight', 1) for u, v in zip(p, p[1:])))
                             for p in all_paths
@@ -907,7 +918,10 @@ class GroundStation:
                         return []
                     try:
                         k = constants.K_SHORTEST_VALUE_LB
-                        all_paths = list(nx.node_disjoint_paths(self._auxiliary_graph, src_sat, dst_sat))
+                        if src_sat == dst_sat:
+                            all_paths = [[src_sat]]
+                        else:
+                            all_paths = list(nx.node_disjoint_paths(self._auxiliary_graph, src_sat, dst_sat))
                         max_bw = constants.SATELLITE_LINK_CAPACITY
                         bandwidth_paths = []
                         for path in all_paths:

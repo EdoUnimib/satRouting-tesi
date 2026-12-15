@@ -65,8 +65,9 @@ class Link:
                 if isinstance(t_name, str):
                     t_name = t_name.upper()
 
-                env.main_graph[self._parent.get_name()][t_name]['available_bandwidth'] = self.get_available_bandwidth()
-                print(f"[DEBUG] Updated bandwidth on graph: {self._parent.get_name()} <-> {t_name} now {env.main_graph[self._parent.get_name()][t_name]['available_bandwidth']} Gbps")
+                if env.main_graph.has_edge(self._parent.get_name(), t_name):
+                    env.main_graph[self._parent.get_name()][t_name]['available_bandwidth'] = self.get_available_bandwidth()
+                    print(f"[DEBUG] Updated bandwidth on graph: {self._parent.get_name()} <-> {t_name} now {env.main_graph[self._parent.get_name()][t_name]['available_bandwidth']} Gbps")
             return True
         else:
             return False

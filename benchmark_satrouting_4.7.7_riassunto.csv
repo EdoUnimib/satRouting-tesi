@@ -1,0 +1,23 @@
+# ====================================================================================================
+# BENCHMARK SATROUTING - STRATEGIA 4.7.7 (POSITION_SHARING_PROGRESSIVE_LB | -s 6)
+# COSTELLAZIONE: IRIDIUM NEXT (TLE 80 SATS) | TRAFFICO: 10 Gbps
+# ====================================================================================================
+Tratta,Sorgente,Destinazione,Delivery_Rate_10s,Delivery_Rate_60s,Delivery_Rate_10m,Delivery_Rate_30m,Delivery_Rate_60m,Delivery_Rate_120m,Dati_Inviati_120m_Gb,Dati_Ricevuti_120m_Gb,Dati_Persi_120m_Gb
+Tokyo -> New York,TOKYO,NEW YORK,100.00%,66.67%,6.67%,3.89%,2.78%,1.94%,4958.36,96.41,4861.95
+Tokyo -> Dar Es Salaam,TOKYO,DAR ES SALAAM,100.00%,33.33%,5.00%,2.22%,2.50%,1.94%,3806.85,74.02,3732.83
+Tokyo -> Buenos Aires,TOKYO,BUENOS AIRES,100.00%,33.33%,4.66%,2.11%,1.17%,1.01%,9013.74,90.75,8923.00
+New York -> Tokyo,NEW YORK,TOKYO,100.00%,100.00%,31.67%,11.11%,6.39%,3.75%,4958.36,185.94,4772.42
+New York -> Dar Es Salaam,NEW YORK,DAR ES SALAAM,0.00%,0.00%,1.67%,3.33%,2.50%,1.94%,849.86,16.53,833.33
+New York -> Buenos Aires,NEW YORK,BUENOS AIRES,100.00%,33.33%,36.67%,15.00%,8.89%,6.53%,2012.27,131.36,1880.91
+Dar Es Salaam -> Tokyo,DAR ES SALAAM,TOKYO,100.00%,33.33%,10.00%,8.33%,5.46%,3.84%,3806.85,146.32,3660.53
+Dar Es Salaam -> New York,DAR ES SALAAM,NEW YORK,100.00%,33.33%,5.00%,3.89%,3.06%,2.08%,849.86,17.71,832.15
+Dar Es Salaam -> Buenos Aires,DAR ES SALAAM,BUENOS AIRES,100.00%,33.33%,5.00%,3.89%,3.89%,2.64%,1544.95,40.77,1504.18
+Buenos Aires -> Tokyo,BUENOS AIRES,TOKYO,100.00%,33.33%,6.00%,3.11%,1.55%,1.19%,9013.74,107.71,8906.03
+Buenos Aires -> New York,BUENOS AIRES,NEW YORK,100.00%,33.33%,41.67%,18.33%,9.44%,5.42%,2012.27,109.00,1903.27
+Buenos Aires -> Dar Es Salaam,BUENOS AIRES,DAR ES SALAAM,100.00%,33.33%,6.67%,3.89%,2.22%,1.65%,1544.95,25.49,1519.45
+Tokyo -> Tokyo (Locale),TOKYO,TOKYO,100.00%,100.00%,100.00%,100.00%,100.00%,100.00%,22210.47,22210.47,0.00
+New York -> New York (Locale),NEW YORK,NEW YORK,100.00%,100.00%,100.00%,100.00%,100.00%,100.00%,1106.93,1106.93,0.00
+Dar Es Salaam -> Dar Es Salaam (Locale),DAR ES SALAAM,DAR ES SALAAM,100.00%,100.00%,100.00%,100.00%,100.00%,100.00%,652.49,652.49,0.00
+Buenos Aires -> Buenos Aires (Locale),BUENOS AIRES,BUENOS AIRES,100.00%,100.00%,100.00%,100.00%,100.00%,100.00%,3658.08,3658.08,0.00
+TOTALE INTER-CITTA (12),TUTTE,TUTTE,98.08%,43.87%,11.82%,5.56%,3.41%,2.35%,44372.04,1042.00,43330.04
+TOTALE GLOBALE (16),TUTTE,TUTTE,98.82%,65.41%,45.66%,41.80%,40.47%,39.82%,72000.00,28669.96,43330.04

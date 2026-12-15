@@ -3,7 +3,7 @@ from queue import Queue
 from strategy import Strategy
 
 #Constants values to run the application
-DEBUG = False
+DEBUG = True
 
 LATITUDE_CUTOFF = 70
 
