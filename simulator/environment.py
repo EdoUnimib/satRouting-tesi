@@ -46,6 +46,7 @@ actions_queue = PriorityQueue()
 ready = False
 elapsed_time = 0
 control_traffic_data = 0
+affected_flow_ids = set()
 
 def put(time, function, **kwargs):
     env.actions_queue.put(time, function, **kwargs)
@@ -146,6 +147,7 @@ def reset():
     env.actions_queue.clear()
     env.elapsed_time = 0
     env.control_traffic_data = 0
+    env.affected_flow_ids.clear()
     # Clear caches
     _position_cache.clear()
     _distance_cache.clear()
@@ -165,6 +167,7 @@ def reset():
         gs.outgoing_flows.clear() #cleare outgoing flows
         gs.incoming_flows.clear() #clear incoming flows
         gs.DEBUG_dropped_incoming_flows.clear() #clear dropped flows
+        gs.active_logical_flows.clear()
     env.ready = False
     print("Environment reset.")
 
@@ -183,101 +186,122 @@ def update_satellites_position():
     for gs in env.ground_stations.values():
         gs.reattach() #reattach with GS
 
-#topology builder - optimized with KDTree for spatial indexing
+def _angular_diff(lon1, lon2):
+    diff = lon2 - lon1
+    if diff > 180:
+        diff -= 360
+    elif diff < -180:
+        diff += 360
+    return diff
+
+
+def _haversine_km(lat1, lon1, lat2, lon2):
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
+#topology builder - ordered by distance with ±180° handling and flow recovery
 def topology_builder():
-    """Build network topology using KDTree for efficient neighbor finding (O(n log n) vs O(n²))."""
-    update_satellites_position()
-    
-    # Clear distance cache each topology update (positions changed)
+    env.affected_flow_ids.clear()
     _distance_cache.clear()
-    
-    # Build position arrays for KDTree (only for satellites in valid latitude range)
+
+    # FASE 1: aggiorna posizioni orbitali
+    for sat in env.satellites.values():
+        sat._update_position()
+
+    # FASE 2: costruisci topologia ISL (ordinata per distanza + angular_diff + same_plane)
     valid_satellites = {}
-    coords_list = []
-    
+    valid_keys = []
     for key, sat in env.satellites.items():
         lat = sat.get_latitude()
         lon = sat.get_longitude()
         if lat is None or lon is None or not (math.isfinite(lat) and math.isfinite(lon)):
             print(f"Satellite {sat.get_name()} has invalid coordinates: {lat}, {lon}")
             continue
-        # Only consider satellites within latitude cutoff for ISL links
         if lat > constants.LATITUDE_CUTOFF or lat < -constants.LATITUDE_CUTOFF:
-            valid_satellites[key] = None  # Mark as out of range
+            valid_satellites[key] = None
             continue
         valid_satellites[key] = [lat, lon, None, None, None, None]  # lat, lon, N, S, E, W
-        coords_list.append((lat, lon))
-    
-    # Use KDTree for efficient neighbor search (much faster than O(n²) distance calculations)
-    if len(coords_list) > 0:
-        coords_array = np.array(coords_list)
-        tree = KDTree(coords_array)  # ball_radius removed in scipy >= 1.11
-        
-        # For each satellite, find neighbors within 5100km using KDTree query_ball_point
-        valid_keys = [key for key, val in valid_satellites.items() if val is not None]
-        
-        for i, key in enumerate(valid_keys):
-            sat = valid_satellites[key]
-            neighbors_idx = tree.query_ball_point(coords_array[i], r=5100)
-            for j in neighbors_idx:
-                if i == j:
-                    continue
-                key_link = valid_keys[j]
-                sat_link = valid_satellites[key_link]
-                
-                # Calculate actual distance (cached)
-                dist_key = (min(key, key_link), max(key, key_link))
-                if dist_key not in _distance_cache:
-                    _distance_cache[dist_key] = distance.distance(
-                        (sat_link[0], sat_link[1]), (sat[0], sat[1])).km
-                
-                dist = _distance_cache[dist_key]
-                if dist > 5100:
-                    continue
-                
-                # Check longitude proximity for link creation
-                if _should_create_link(sat, sat_link):
-                    _assign_link(valid_satellites, key, key_link, sat, sat_link)
-    
-    # Apply the computed topology to actual satellites
+        valid_keys.append(key)
+
+    distances = []
+    n = len(valid_keys)
+    for i in range(n):
+        k1 = valid_keys[i]
+        s1 = valid_satellites[k1]
+        for j in range(i + 1, n):
+            k2 = valid_keys[j]
+            s2 = valid_satellites[k2]
+            d = _haversine_km(s1[0], s1[1], s2[0], s2[1])
+            if d <= 5100:
+                _distance_cache[(min(k1, k2), max(k1, k2))] = d
+                distances.append((d, k1, k2))
+
+    distances.sort(key=lambda x: x[0])
+
+    for _, key, key_link in distances:
+        sat = valid_satellites[key]
+        sat_link = valid_satellites[key_link]
+        _assign_link(valid_satellites, key, key_link, sat, sat_link)
+
     _apply_topology(valid_satellites)
-    
-    # Build networkx graph incrementally
+
+    # FASE 3: aggiorna selettivamente i RadioLink verso le GS
+    for sat in env.satellites.values():
+        sat._update_gs_link()
+
+    # FASE 4: riaggancia le GS al satellite operazionale più vicino (senza reinstradare ancora)
+    for gs in env.ground_stations.values():
+        gs.reattach(reroute_now=False)
+
+    # FASE 5: chiudi tutti i flussi interrotti o attualmente in stato DROPPED
+    flows_to_reroute = []
+    for gs in env.ground_stations.values():
+        for flow_id, logical_flow in list(gs.active_logical_flows.items()):
+            dest_gs = logical_flow.get_ground_station_by_coordinates(
+                logical_flow.destination[0],
+                logical_flow.destination[1],
+                env.ground_stations.values()
+            )
+            is_dropped = dest_gs is not None and dest_gs.has_open_dropped_flow(flow_id)
+            if flow_id in env.affected_flow_ids or is_dropped:
+                gs.close_outgoing_flow(logical_flow)
+                flows_to_reroute.append((gs, logical_flow))
+
+    # FASE 6: ricostruisci env.main_graph preservando la banda residua reale dei link
     _build_graph_incremental()
-    
+
+    # FASE 7: reinstrada pulitamente tutti i flussi raccolti sulla nuova topologia
+    for gs, logical_flow in flows_to_reroute:
+        gs.reroute_logical_flow(logical_flow)
+
+    env.affected_flow_ids.clear()
     print("Applied. Main graph successfully updated by topology_builder.")
 
-def _should_create_link(sat, sat_link):
-    """Check if two satellites should be linked based on longitude criteria."""
-    # North/South check
-    if (sat[1] + 7 > sat_link[1] and sat[1] - 7 < sat_link[1] or 
-        sat[1] < -173 and sat_link[1] > 173 or 
-        sat[1] > 173 and sat_link[1] < -173):
-        return True
-    # East/West check
-    elif ((sat[1] < sat_link[1] or (sat[1] > 150 and sat_link[1] < -150 and sat[1] > sat_link[1])) or
-          (sat[1] > sat_link[1] or (sat[1] < -150 and sat_link[1] > 150 and sat[1] < sat_link[1]))):
-        return True
-    return False
 
 def _assign_link(valid_satellites, key, key_link, sat, sat_link):
-    """Assign link direction between two satellites."""
-    # North branch
-    if sat[0] < sat_link[0] and sat[2] is None and sat_link[3] is None:
-        sat[2] = key_link
-        sat_link[3] = key
-    # South branch
-    elif sat[0] > sat_link[0] and sat[3] is None and sat_link[2] is None:
-        sat[3] = key_link
-        sat_link[2] = key
-    # East branch
-    elif (sat[1] < sat_link[1] or (sat[1] > 150 and sat_link[1] < -150 and sat[1] > sat_link[1])) and sat[4] is None and sat_link[5] is None:
-        sat[4] = key_link
-        sat_link[5] = key
-    # West branch
-    elif (sat[1] > sat_link[1] or (sat[1] < -150 and sat_link[1] > 150 and sat[1] < sat_link[1])) and sat[5] is None and sat_link[4] is None:
-        sat[5] = key_link
-        sat_link[4] = key
+    """Assign link direction between two satellites (same plane N/S, adjacent plane E/W with ±180°)."""
+    diff = _angular_diff(sat[1], sat_link[1])
+    same_plane = abs(diff) < 7
+
+    if same_plane:
+        if sat[0] < sat_link[0] and sat[2] is None and sat_link[3] is None:
+            sat[2] = key_link
+            sat_link[3] = key
+        elif sat[0] > sat_link[0] and sat[3] is None and sat_link[2] is None:
+            sat[3] = key_link
+            sat_link[2] = key
+    else:
+        if diff > 0 and sat[4] is None and sat_link[5] is None:
+            sat[4] = key_link
+            sat_link[5] = key
+        elif diff < 0 and sat[5] is None and sat_link[4] is None:
+            sat[5] = key_link
+            sat_link[4] = key
 
 def _apply_topology(valid_satellites):
     """Apply computed topology to actual satellite objects."""
@@ -325,7 +349,7 @@ def _build_graph_incremental():
                     target_name,
                     {
                         'weight': _distance_cache[edge_key],
-                        'available_bandwidth': constants.SATELLITE_LINK_CAPACITY,
+                        'available_bandwidth': link.get_available_bandwidth(),
                         'link_obj': link
                     }
                 ))
@@ -343,7 +367,7 @@ def _build_graph_incremental():
                     gs_name, sat_name,
                     {
                         'weight': distance_to_sat,
-                        'available_bandwidth': constants.GROUND_STATION_LINK_CAPACITY
+                        'available_bandwidth': sat._gs_link.get_available_bandwidth()
                     }
                 ))
         env.main_graph.add_edges_from(gs_edges)

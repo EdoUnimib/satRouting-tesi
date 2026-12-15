@@ -29,9 +29,11 @@ class TrafficGenerator:
 
     def _begin_generating(self):
         print("\n-----> Generating from <<<", self.source_gs.get_name().upper(), "to", self.destination_gs.get_name().upper(), ">>> flow", self.flow, "ID", self.flow.id, "alias", self.flow.alias_id, "with rate", self.flow.rate, "Gbps")
+        self.source_gs.register_active_flow(self.flow)
         self.source_gs.send_flow(self.flow)
 
     def _end_generating(self):
+        self.source_gs.unregister_active_flow(self.flow.id)
         self.source_gs.close_outgoing_flow(self.flow)
         end_time = utils.get_current_time()
         source_gs_flow_info = self.source_gs.get_flow_info(self.flow, end_time, precision=1)

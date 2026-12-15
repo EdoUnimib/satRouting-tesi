@@ -32,6 +32,7 @@ class GroundStation:
         self.destination = None
         self.DEBUG_dropped_flows: list[Flow] = []
         self.keep_log = keep_log
+        self.active_logical_flows: dict[int, Flow] = {}
 
     def set_satellites(self, satellites):
         self.satellites = satellites
@@ -48,26 +49,44 @@ class GroundStation:
     def add_population_to_serve(self, amount: int):
         self.serving_population += amount
 
+    def register_active_flow(self, flow: Flow):
+        self.active_logical_flows[flow.id] = Flow(flow.id, flow.rate, flow.destination)
+
+    def unregister_active_flow(self, flow_id: int):
+        self.active_logical_flows.pop(flow_id, None)
+
+    def has_open_dropped_flow(self, flow_id: int) -> bool:
+        for dropped_flow, _, end_time in self.DEBUG_dropped_incoming_flows:
+            if dropped_flow.id == flow_id and end_time is None:
+                return True
+        return False
+
+    def reroute_logical_flow(self, logical_flow: Flow):
+        fresh_flow = Flow(logical_flow.id, logical_flow.rate, logical_flow.destination)
+        if constants.ROUTING_STRATEGY in constants.SOURCE_STRATEGIES:
+            gss = self.gss if self.gss is not None else env.ground_stations
+            self.start_centralized_routing(fresh_flow, gss)
+        else:
+            self.send_flow(fresh_flow)
+
     #connect GS to satellite
-    def attach_to_sat(self, sat):
+    def attach_to_sat(self, sat, reroute_now=True):
         if sat != self.sat:
-            backup_flows = []
-            for outgoing_flow, _, end_time in self.outgoing_flows:
-                if end_time == None:
-                    backup_flows.append(outgoing_flow)
-                    self.close_outgoing_flow(outgoing_flow)
-            if self.sat != None: 
+            backup_flow_ids = list(self.active_logical_flows.keys())
+            for flow_id in backup_flow_ids:
+                self.close_outgoing_flow(self.active_logical_flows[flow_id])
+            if self.sat is not None:
                 self.sat.serving_gs = None
             self.sat = sat
-            self.sat.serving_gs = self
+            if self.sat is not None:
+                self.sat.serving_gs = self
 
-             # --- AGGIUNTA FIX HANDOVER ---
-            for flow in backup_flows:
-                if constants.ROUTING_STRATEGY in constants.SOURCE_STRATEGIES:
-                    self.start_centralized_routing(flow, self.gss)
-                else:
-                    self.send_flow(flow)
-            # -----------------------------
+            if reroute_now:
+                for flow_id in backup_flow_ids:
+                    if flow_id in self.active_logical_flows:
+                        self.reroute_logical_flow(self.active_logical_flows[flow_id])
+            else:
+                env.affected_flow_ids.update(backup_flow_ids)
 
     def get_name(self) -> str:
         return self.name
@@ -85,18 +104,21 @@ class GroundStation:
 
     #close the outgoing flows
     def close_outgoing_flow(self, flow: Flow):
+        closed_aliases = set()
         if self.keep_log:
+            now = utils.get_current_time()
             for i, (outgoing_flow, start_time, end_time) in enumerate(self.outgoing_flows):
-                if flow == outgoing_flow and flow.alias_id == outgoing_flow.alias_id and flow.rate == outgoing_flow.rate and end_time == None:
-                    self.outgoing_flows[i] = (outgoing_flow, start_time, utils.get_current_time())
+                if outgoing_flow.id == flow.id and end_time is None:
+                    self.outgoing_flows[i] = (outgoing_flow, start_time, now)
                     outgoing_flow.travelled_distance = 0
-                    #if constants.DEBUG:
-                        #print("Closed outgoing flow", flow.id, "with alias id", flow.alias_id, "with rate", flow.rate, "at time", utils.get_current_time().utc_strftime())
-                    break
+                    if self.sat is not None and outgoing_flow.alias_id not in closed_aliases:
+                        self.sat.close_flow(outgoing_flow.clone())
+                        closed_aliases.add(outgoing_flow.alias_id)
         else:
             while self.outgoing_flows.__contains__(flow):
                 self.outgoing_flows.remove(flow)
-        self.sat.close_flow(flow.clone())
+            if self.sat is not None:
+                self.sat.close_flow(flow.clone())
 
     def close_remaining_flows(self):
         def remove_ongoing(flows):
@@ -203,30 +225,43 @@ class GroundStation:
             while self.DEBUG_dropped_incoming_flows.__contains__(flow):
                 self.DEBUG_dropped_incoming_flows.remove(flow)
 
-    def reattach(self):
-        distances = utils.get_closer_satellites(self.satellites, (self.lat, self.lon), False)
+    def reattach(self, reroute_now=True):
+        distances = utils.get_closer_satellites(self.satellites, (self.lat, self.lon), True)
+        if not distances:
+            distances = utils.get_closer_satellites(self.satellites, (self.lat, self.lon), False)
         new_sat = self.satellites.get(distances[0]['name'])
-        if constants.DEBUG:
-            if new_sat != self.sat:
-                print("Attaching Ground Station", self.get_name(), "to Satellite", new_sat.get_name(), "at time", utils.get_current_time().utc_strftime())
-        self.attach_to_sat(new_sat)
+        if constants.DEBUG and new_sat != self.sat:
+            print("Attaching Ground Station", self.get_name(), "to Satellite", new_sat.get_name(), "at time", utils.get_current_time().utc_strftime())
+        self.attach_to_sat(new_sat, reroute_now=reroute_now)
 
     #starting point of source routing paradigm
     def start_centralized_routing(self, flow: Flow, ground_stations):
         self.gss = ground_stations
         flow.source = self
-        #self.outgoing_flows.append((flow, utils.get_current_time(), None))
         routing_decisions = self.centralized_route(flow)
         if not routing_decisions:
+            self.send_flow(flow, [(RoutingAction.ERROR, flow, FlowState.LINK_CONGESTED)])
             return
         routing_decisions = self.extract_separated_decision_lists(routing_decisions) #nested decisions extracted
     
+        sent_any = False
         for decision in routing_decisions:
+            if not decision:
+                continue
             action, partial_flow, link = decision[0]
+            if partial_flow.rate <= 1e-12:
+                continue
+            if action in [RoutingAction.FORWARD, RoutingAction.DELIVER] and hasattr(link, '_parent') and link._parent != self.sat:
+                self.send_flow(partial_flow, [(RoutingAction.ERROR, partial_flow, FlowState.LINK_CONGESTED)])
+                sent_any = True
+                continue
             if constants.DEBUG:
                 print(f"  +++++      Sending flow {partial_flow} id {partial_flow.id} alias_id {partial_flow.alias_id} rate {partial_flow.rate} to satellite {self.sat.get_name()}")
                 print(f"  +++++      Sending with decisions: {decision}")
             self.send_flow(partial_flow, decision)
+            sent_any = True
+        if not sent_any:
+            self.send_flow(flow, [(RoutingAction.ERROR, flow, FlowState.LINK_CONGESTED)])
 
     def centralized_route(self, flow: Flow):
         """
@@ -319,8 +354,12 @@ class GroundStation:
         reached_node = None
     
         path_links = [link for action, _, link in routing_decisions if action in [RoutingAction.FORWARD, RoutingAction.DELIVER]]
+        min_available_bw = 0.0
+        origin_sat_name = self.sat.get_name() if self.sat is not None else None
         if path_links:
             min_available_bw = min(link.get_available_bandwidth() for link in path_links)
+            if origin_sat_name is None and hasattr(path_links[0], '_parent') and path_links[0]._parent is not None:
+                origin_sat_name = path_links[0]._parent.get_name()
             print(f"[INFO] Minimum available bandwidth is {min_available_bw} among Links of Selected Path")
 
         for i, (action, flow, link) in enumerate(routing_decisions):
@@ -330,7 +369,7 @@ class GroundStation:
             if action in [RoutingAction.FORWARD, RoutingAction.DELIVER]:
                 available_bandwidth = link.get_available_bandwidth()
 
-                if available_bandwidth > 0:
+                if available_bandwidth > 0 and min_available_bw > 0:
                     if min_available_bw >= remaining_flow.rate:
                         print(f"[DEBUG] ENOUGH BANDWIDTH equal to {min_available_bw} for flow rate {remaining_flow.rate}")
                         target_name = link.target_name
@@ -357,7 +396,7 @@ class GroundStation:
                         f"{link._parent.get_name()} - {target_name} with available_bandwidth "
                         f"{link.get_available_bandwidth()}")
                         adapted_routing_decisions.append((action, splitted_flow, link))
-                        reached_node = link._parent.get_name()
+                        reached_node = origin_sat_name if origin_sat_name is not None else link._parent.get_name()
 
                         self.check_path_for_splitted_flow(
                             splitted_flow,
@@ -365,16 +404,21 @@ class GroundStation:
                             adapted_routing_decisions
                         )
                         remaining_flow = remaining_flow_to_route
-                        excluded_link = (link._parent.get_name(), link.target_name)
-                        if excluded_link not in self.excluded_links:
-                            self.excluded_links.add(excluded_link)
+                        for pl in path_links:
+                            if pl.get_available_bandwidth() <= min_available_bw + 1e-12:
+                                excluded_link = (pl._parent.get_name(), pl.target_name)
+                                self.excluded_links.add(excluded_link)
+                                self.excluded_links.add((pl.target_name, pl._parent.get_name()))
                         break
                 else:
                     print(f"Link {link} is fully saturated. No flow can pass.")
-                    excluded_link = (link._parent.get_name(), link.target_name)
-                    if excluded_link not in self.excluded_links:
-                        self.excluded_links.add(excluded_link)
-                    reached_node = link._parent.get_name()
+                    for pl in path_links:
+                        if pl.get_available_bandwidth() <= 1e-12:
+                            excluded_link = (pl._parent.get_name(), pl.target_name)
+                            self.excluded_links.add(excluded_link)
+                            self.excluded_links.add((pl.target_name, pl._parent.get_name()))
+                    reached_node = origin_sat_name if origin_sat_name is not None else link._parent.get_name()
+                    break
             else:
                 adapted_routing_decisions.append((action, remaining_flow, link))
         if isinstance(reached_node, str):
@@ -740,14 +784,17 @@ class GroundStation:
         #print("Starting Main Graph", env.main_graph)
         source_satellite = []
         destination_satellite = []
-        closer_satellites = utils.get_closest_satellite_for_graph(satellites, (source.lat, source.lon))
-        for sat_name, sat in closer_satellites:
-            if sat_name not in satellites:
-                print(f"Satellite {sat_name} not found in dictionary 'satellites'")
-                continue
-            distance_to_sat = utils.get_distance_between_satellite_and_gs(sat, source) 
-            if distance_to_sat <= constants.SATELLITE_COVERAGE_AREA_RADIUS:
-                source_satellite.append(sat_name)
+        if source.sat is not None and source.sat.get_name() in env.main_graph:
+            source_satellite.append(source.sat.get_name())
+        else:
+            closer_satellites = utils.get_closest_satellite_for_graph(satellites, (source.lat, source.lon))
+            for sat_name, sat in closer_satellites:
+                if sat_name not in satellites:
+                    print(f"Satellite {sat_name} not found in dictionary 'satellites'")
+                    continue
+                distance_to_sat = utils.get_distance_between_satellite_and_gs(sat, source) 
+                if distance_to_sat <= constants.SATELLITE_COVERAGE_AREA_RADIUS:
+                    source_satellite.append(sat_name)
         closer_satellites = utils.get_closest_satellite_for_graph(satellites, (destination.lat, destination.lon))
         for sat_name, sat in closer_satellites:
             if sat_name not in satellites:

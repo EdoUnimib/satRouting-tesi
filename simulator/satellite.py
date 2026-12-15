@@ -57,6 +57,7 @@ class Sat:
             self._update_position()
         if leftovers:
             for flow in leftovers:
+                env.affected_flow_ids.add(flow.id)
                 flow.drop_steps_from(self)
                 self.drop_flow(flow, FlowState.LINK_CONGESTED)
         self.update_only_network_state()
@@ -68,14 +69,11 @@ class Sat:
         if notify_neighbor:
             self.notify_neighbor_unlink(dir)
         leftovers = link.idle()
-        if leftovers and self.is_operational():
+        if leftovers:
             for flow in leftovers:
+                env.affected_flow_ids.add(flow.id)
                 flow.drop_steps_from(self)
                 self.drop_flow(flow, FlowState.LINK_CONGESTED)
-        if not(self.is_operational()) and self.serving_gs:
-            #if constants.DEBUG:
-                #print("Satellite", self.get_name(), "is serving Ground Station", self.serving_gs.get_name(), "but is no longer operational. Requesting reattachment...")
-            self.serving_gs.reattach()
 
 
     def get_name(self) -> int:
@@ -97,8 +95,7 @@ class Sat:
         return []
 
     def drop_flow(self, flow: Flow, reason: FlowState):
-        if flow.id in self.DEBUG_dropped_flows:
-            print("[SATELLITE] ID already stored in dropped flows")
+        if any(f.alias_id == flow.alias_id for f in self.DEBUG_dropped_flows):
             return
         printing = False
         if printing:
@@ -143,17 +140,28 @@ class Sat:
                 raise ValueError("State value over 1")
             
     def _update_gs_link(self):
-        gs_candidates = []
+        gs_candidates = set()
         for gs in self._ground_stations.values():
-            distance_from_destination = distance.distance((self.get_latitude(), self.get_longitude()), (gs.lat, gs.lon)).km
+            distance_from_destination = distance.distance(
+                (self.get_latitude(), self.get_longitude()), (gs.lat, gs.lon)
+            ).km
             if distance_from_destination < constants.SATELLITE_COVERAGE_AREA_RADIUS:
-                gs_candidates.append(gs)
-        if set(gs_candidates) != set(self._gs_link.get_attached_gs()):
-            leftovers = self._gs_link.detach_from_all()
-            for gs in gs_candidates:
+                gs_candidates.add(gs)
+
+        current_attached = set(self._gs_link.get_attached_gs())
+        if gs_candidates != current_attached:
+            to_detach = current_attached - gs_candidates
+            to_attach = gs_candidates - current_attached
+
+            leftovers = []
+            for gs in to_detach:
+                leftovers.extend(self._gs_link.detach_gs(gs))
+            for gs in to_attach:
                 self._gs_link.attach_to_gs(gs)
+
             if leftovers:
                 for flow in leftovers:
+                    env.affected_flow_ids.add(flow.id)
                     flow.drop_steps_from(self)
                     self.drop_flow(flow, FlowState.LINK_CONGESTED)
             self.update_only_network_state()
@@ -516,11 +524,15 @@ class Sat:
             if link != None:
                 link.close_flow(flow)
             else:
-                #if constants.DEBUG:
-                 #   print("Closed dropped flow", flow.id, "with alias id", flow.alias_id, "with rate", flow.rate, "Mbps on Satellite", self.get_name(), "at time", utils.get_current_time().utc_strftime())
-                f = [f for f in self.DEBUG_dropped_flows if f.alias_id == flow.alias_id][0]
-                self._ground_stations[[key for key, gs in self._ground_stations.items() if gs.lat == flow.destination[0] and gs.lon == flow.destination[1]][0]].DEBUG_close_dropped_flow(f)
-                del self.DEBUG_dropped_flows[[i for i, fl in enumerate(self.DEBUG_dropped_flows) if fl.alias_id == flow.alias_id][0]]
+                matches = [i for i, fl in enumerate(self.DEBUG_dropped_flows) if fl.alias_id == flow.alias_id]
+                if matches:
+                    f = self.DEBUG_dropped_flows.pop(matches[0])
+                    dest_gss = [
+                        gs for gs in self._ground_stations.values()
+                        if gs.lat == flow.destination[0] and gs.lon == flow.destination[1]
+                    ]
+                    if dest_gss:
+                        dest_gss[0].DEBUG_close_dropped_flow(f)
 
     def update_link_info(self, lat, lon, state, dir: Direction):
         self._links.get(dir).update(lat, lon, state)

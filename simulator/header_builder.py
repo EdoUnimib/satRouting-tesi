@@ -27,9 +27,11 @@ class HeaderBuilder:
 
     def _begin_centralized_generation(self):
         print("\n-----> Generating from <<<", self.source_gs.get_name().upper(), "to", self.destination_gs.get_name().upper(), ">>> flow", self.flow, "with rate", self.flow.rate, "Gbps")
+        self.source_gs.register_active_flow(self.flow)
         self.source_gs.start_centralized_routing(self.flow, self.gss)
             
     def _end_centralized_generation(self):
+        self.source_gs.unregister_active_flow(self.flow.id)
         self.source_gs.close_outgoing_flow(self.flow)
         end_time = utils.get_current_time()
         source_gs_flow_info = self.source_gs.get_flow_info(self.flow, end_time, precision=1)

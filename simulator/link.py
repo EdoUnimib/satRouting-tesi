@@ -44,17 +44,22 @@ class Link:
 
     #close flows
     def close_flow(self, flow: Flow):
-        # Use safe pop with None default to avoid KeyError
         if self.flows.pop(flow.alias_id, None) is None:
-            return # Flow was already closed, nothing more to do
-            
-        #if constants.DEBUG:
-            #print("Closed flow on general link", flow.id, "with alias id", flow.alias_id, "on Satellite", self._parent.get_name(), "headed to", self.target.get_name(), "with rate", flow.rate) # "Gbps at time", utils.get_current_time().utc_strftime())
-        self.target.close_flow(flow.clone())         
+            return
+
+        self.target.close_flow(flow.clone())
         alpha = 0.5
         measured_utilization = 1 - self.get_available_bandwidth() / self.capacity
         self.state = alpha * measured_utilization + (1 - alpha) * self.state
-    
+
+        if (constants.ROUTING_STRATEGY in constants.SOURCE_STRATEGIES_EXCEPT_DIJKSTRA
+                and env.main_graph is not None and self.target is not None):
+            t_name = self.target_name
+            if isinstance(t_name, str):
+                t_name = t_name.upper()
+            if env.main_graph.has_edge(self._parent.get_name(), t_name):
+                env.main_graph[self._parent.get_name()][t_name]['available_bandwidth'] = self.get_available_bandwidth()
+                
     #manage reservation of bandwidth
     def reserve_bandwidth(self, flow: Flow) -> bool:
         if self.get_available_bandwidth() >= flow.rate:
@@ -157,34 +162,47 @@ class RadioLink(Link):
             self.target.append(gs)
 
     #disconnect link from GS
+       # disconnect link from a single GS (only flows headed to that GS)
+    def detach_gs(self, gs):
+        leftovers = []
+        if gs in self.target:
+            flow_aliases = [
+                alias_id for alias_id, flow in list(self.flows.items())
+                if flow.destination[0] == gs.lat and flow.destination[1] == gs.lon
+            ]
+            for alias_id in flow_aliases:
+                if alias_id in self.flows:
+                    flow = self.flows[alias_id]
+                    leftovers.append(flow.clone())
+                    self._parent._close_internal_flow(alias_id)
+            self.target.remove(gs)
+        return leftovers
+
+    # disconnect link from all GS
     def detach_from_all(self):
         leftovers = []
-        while len(self.flows.values()) > 0:
-            flow = list(self.flows.values())[0]
-            leftovers.append(flow.clone())
-            input_id = self._parent.mapping_table.remove(flow.alias_id)
-            self._parent._close_internal_flow(flow.alias_id)
-            leftovers[-1].alias_id = input_id
-        for gs in self.target:
-            self.target.remove(gs)
+        for alias_id in list(self.flows.keys()):
+            if alias_id in self.flows:
+                flow = self.flows[alias_id]
+                leftovers.append(flow.clone())
+                self._parent._close_internal_flow(alias_id)
+        self.target.clear()
         return leftovers
 
     def get_attached_gs(self) -> list[GroundStation]:
         return self.target
 
-    #send flow
+    # send flow
     def send_flow(self, flow: Flow, routing_decisions=None):
         if flow.alias_id not in self.flows.keys():
             raise RuntimeError("Resources needs to be reserved before sending flow " + str(flow.id) + " with alias id " + str(flow.alias_id))
         for gs in self.target:
             gs.open_flow(flow.clone())
 
-
-    #close flow
+    # close flow
     def close_flow(self, flow: Flow):
-        self.flows.pop(flow.alias_id)
-        self.state = 1 - self.get_available_bandwidth() / self.capacity 
+        if self.flows.pop(flow.alias_id, None) is None:
+            return
+        self.state = 1 - self.get_available_bandwidth() / self.capacity
         for gs in self.target:
-            #if constants.DEBUG:
-                #print("Closed flow on radiolink", flow.id, "with alias id", flow.alias_id, "on Satellite", self._parent.get_name(), "headed to", gs.get_name(), "with rate", flow.rate) # "Gbps at time", utils.get_current_time().utc_strftime())
-            gs.close_flow(flow.clone()) #every GS in self.target close the flow
+            gs.close_flow(flow.clone())
