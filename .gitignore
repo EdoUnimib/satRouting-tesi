@@ -2,6 +2,7 @@
 # Python / Virtual Environments
 # ==========================================
 venv/
+.venv/
 ENV/
 .env/
 *.pyc
@@ -20,6 +21,7 @@ output/
 # Ignore generated log files and large data files
 *.log
 *.txt
+*.pdf
 !requirements.txt
 !README.md
 !DEPLOYMENT.md
