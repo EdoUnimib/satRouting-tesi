@@ -57,28 +57,9 @@ Sono stati aggiornati 6 file in `simulator/` (`environment.py`, `link.py`, `sate
 
 ![Confronto Prima vs Dopo il Fix](benchmarks/post_fix/confronto_prima_vs_dopo_fix.png)
 
-Su tutte e **16 le simulazioni** (`60 s`, `600 s`, `3600 s`, `7200 s` sui 4 algoritmi con *load balancing*, fino a **83 handover** reali), i conti tornano esattamente (`Sent = Received + Lost`) e a fine simulazione restano `0` flussi appesi.
+Su tutte e **16 le simulazioni** (`60 s`, `600 s`, `3600 s`, `7200 s` sui 4 algoritmi con *load balancing*, fino a **83 handover** reali), il *delivery rate* inter-città rimane stabilmente tra il **`92.4%` e il `99.2%`** (contro l'**`1.6% – 3.5%`** pre-fix sulle lunghe durate), i conti tornano esattamente (`Sent = Received + Lost`) e a fine simulazione restano `0` flussi appesi.
 
-| Algoritmo | Durata | Tempo Reale `T_exec` | Handover GS | Delivery Rate Inter-città **Prima** | Delivery Rate Inter-città **Dopo** |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **4.6** (`-s 14`, Node-Disjoint LB) | 60 s | `12.85 s` | 0 | `29.10%` | **`97.46%`** |
-| **4.6** (`-s 14`, Node-Disjoint LB) | 600 s | `31.00 s` | 5 | `3.79%` | **`94.73%`** |
-| **4.6** (`-s 14`, Node-Disjoint LB) | 3600 s | `155.25 s` | 39 | `3.64%` | **`94.33%`** |
-| **4.6** (`-s 14`, Node-Disjoint LB) | 7200 s | `311.19 s` | 83 | `3.49%` | **`92.39%`** |
-| **4.6.1** (`-s 15`, Edge-Disjoint Cost) | 60 s | `12.63 s` | 0 | n.d. | **`97.30%`** |
-| **4.6.1** (`-s 15`, Edge-Disjoint Cost) | 600 s | `29.60 s` | 5 | `2.48%` | **`97.38%`** |
-| **4.6.1** (`-s 15`, Edge-Disjoint Cost) | 3600 s | `149.40 s` | 39 | `1.64%` | **`95.97%`** |
-| **4.6.1** (`-s 15`, Edge-Disjoint Cost) | 7200 s | `308.67 s` | 83 | n.d. | **`92.94%`** |
-| **4.7.3** (`-s 2`, Position Guessing LB) | 60 s | `8.60 s` | 0 | n.d. | **`99.16%`** |
-| **4.7.3** (`-s 2`, Position Guessing LB) | 600 s | `30.31 s` | 5 | `4.25%` | **`96.80%`** |
-| **4.7.3** (`-s 2`, Position Guessing LB) | 3600 s | `146.54 s` | 39 | `2.56%` | **`94.79%`** |
-| **4.7.3** (`-s 2`, Position Guessing LB) | 7200 s | `289.36 s` | 83 | n.d. | **`93.94%`** |
-| **4.7.7** (`-s 6`, Progressive LB) | 60 s | `8.46 s` | 0 | `43.87%` | **`98.64%`** |
-| **4.7.7** (`-s 6`, Progressive LB) | 600 s | `28.33 s` | 5 | `11.82%` | **`97.27%`** |
-| **4.7.7** (`-s 6`, Progressive LB) | 3600 s | `140.19 s` | 39 | `3.41%` | **`97.10%`** |
-| **4.7.7** (`-s 6`, Progressive LB) | 7200 s | `271.44 s` | 83 | `2.35%` | **`96.21%`** |
-
-Tabella completa in CSV: [`benchmarks/post_fix/benchmark_satrouting_postfix_riassunto.csv`](benchmarks/post_fix/benchmark_satrouting_postfix_riassunto.csv).
+I dati completi sono disponibili in [`benchmarks/post_fix/benchmark_satrouting_postfix_riassunto.csv`](benchmarks/post_fix/benchmark_satrouting_postfix_riassunto.csv).
 
 ---
 
